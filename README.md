@@ -10,7 +10,7 @@
 
 exchangehelper is a helper for Exchange, Outlook and Microsoft 365.
 
-it focuses on contacts, calendar events and Microsoft To Do lists/tasks. mail stays outside this package because it is already covered by mailhelper.
+it focuses on contacts, trusted senders, calendar events and Microsoft To Do lists/tasks. mail stays outside this package because it is already covered by mailhelper.
 
 ## installation
 
@@ -53,6 +53,13 @@ exchangehelper uses Microsoft Graph application permissions. this is the server-
     - `Tasks.ReadWrite.All`
 6. click **grant admin consent** for the tenant and confirm the prompt. the status column should show a green checkmark for every permission.
 7. set `EXCHANGEHELPER_GRAPH_USER_ID` to the mailbox user, for example `user@example.com`.
+
+only for [trusted senders](#trusted-senders), reuse the existing app and client secret and complete two extra steps:
+
+1. in the app registration, go to **API permissions → Add a permission → APIs my organization uses → Office 365 Exchange Online → Application permissions**. select `Exchange.ManageAsApp`, click **Add permissions** and grant admin consent for the tenant.
+2. in [Entra ID → Roles and administrators](https://portal.azure.com/#view/Microsoft_AAD_IAM/AllRolesBlade), open **Exchange Recipient Administrator → Add assignments**. select the enterprise application matching `EXCHANGEHELPER_GRAPH_CLIENT_ID`, not your user account, and click **Add**.
+
+this role can modify recipients across the tenant. for narrower access, use a [custom Exchange role group](https://learn.microsoft.com/en-us/powershell/exchange/app-only-auth-powershell-v2?view=exchange-ps#step-5-assign-role-permissions-to-the-application) instead, with `Get-MailboxJunkEmailConfiguration` for reading and `Set-MailboxJunkEmailConfiguration` for changes.
 
 ```dotenv
 EXCHANGEHELPER_GRAPH_TENANT_ID=example.onmicrosoft.com
@@ -113,6 +120,18 @@ omit fields you don't want to change. use `''`, `null` or `false` to clear a fie
 - positions start at zero. use `'emails' => [2 => 'third@example.org']` for the third email address or `email` for the first, not both. omitted email positions and street address fields stay unchanged.
 - the Outlook CSV column `Schools` has no documented writable Graph contact or MAPI property. it isn't stored in notes.
 
+### trusted senders
+
+exchangehelper calls Exchange Online's internal `InvokeCommand` endpoint via PHP and cURL with a separate access token. no PowerShell installation or client certificate is required. this endpoint can change without notice.
+
+add or remove one external email address or domain at a time. other entries in the configured mailbox stay unchanged.
+
+```php
+$senders = $exchange->getTrustedSenders();
+$exchange->addTrustedSender('sender@example.org');
+$exchange->removeTrustedSender('sender@example.org');
+```
+
 ### calendar
 
 ```php
@@ -169,6 +188,7 @@ available tools:
 - `contacts_get(id)`
 - `contacts_create(...)` and `contacts_update(id, ...)` accept the contact fields above.
 - `contacts_delete(id)`
+- `trusted_senders_list()`, `trusted_senders_add(sender)`, `trusted_senders_remove(sender)`
 - `calendar_list_events(start?, end?, limit?)`
 - `todo_list_lists()`
 - `todo_list_tasks(list_id?)`

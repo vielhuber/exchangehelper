@@ -11,6 +11,7 @@ use vielhuber\simplemcp\Attributes\Schema;
 final class exchangehelper
 {
     private const DEFAULT_GRAPH_BASE_URL = 'https://graph.microsoft.com/v1.0';
+    private const EXCHANGE_BASE_URL = 'https://outlook.office365.com';
 
     private const CONTACT_FIELDS = [
         'display_name' => 'displayName',
@@ -237,7 +238,7 @@ final class exchangehelper
     ];
 
     private array $config;
-    private ?string $accessToken = null;
+    private array $accessTokens = [];
 
     public function __construct()
     {
@@ -335,6 +336,34 @@ final class exchangehelper
     public function removeContact(string $id): void
     {
         $this->graphRequest('DELETE', $this->userPath('/contacts/' . rawurlencode($id)));
+    }
+
+    public function getTrustedSenders(): array
+    {
+        $response = $this->exchangeRequest('Get-MailboxJunkEmailConfiguration');
+        $mailboxes = $response['value'] ?? null;
+        $senders = $mailboxes[0]['TrustedSendersAndDomains'] ?? null;
+        if (
+            !is_array($mailboxes) ||
+            count($mailboxes) !== 1 ||
+            isset($response['@odata.nextLink']) ||
+            !is_array($senders) ||
+            !array_is_list($senders) ||
+            array_filter($senders, is_string(...)) !== $senders
+        ) {
+            throw new RuntimeException('exchangehelper: expected one mailbox with a safe senders list.');
+        }
+        return $senders;
+    }
+
+    public function addTrustedSender(string $sender): void
+    {
+        $this->updateTrustedSender($sender, add: true);
+    }
+
+    public function removeTrustedSender(string $sender): void
+    {
+        $this->updateTrustedSender($sender, add: false);
     }
 
     public function getCalendarEvents(?string $start = null, ?string $end = null, int $limit = 50): array
@@ -566,6 +595,26 @@ final class exchangehelper
     {
         $this->removeContact(id: $id);
         return ['deleted' => true, 'id' => $id];
+    }
+
+    #[McpTool(name: 'trusted_senders_list', description: 'List safe email addresses and domains for this mailbox.')]
+    public function trustedSendersList(): array
+    {
+        return ['items' => $this->getTrustedSenders()];
+    }
+
+    #[McpTool(name: 'trusted_senders_add', description: 'Trust one email address or an entire domain.')]
+    public function trustedSendersAdd(string $sender): array
+    {
+        $this->addTrustedSender($sender);
+        return ['sender' => $sender, 'listed' => true];
+    }
+
+    #[McpTool(name: 'trusted_senders_remove', description: 'Remove one address or domain from the safe senders list.')]
+    public function trustedSendersRemove(string $sender): array
+    {
+        $this->removeTrustedSender($sender);
+        return ['sender' => $sender, 'listed' => false];
     }
 
     #[McpTool(name: 'calendar_list_events')]
@@ -903,13 +952,24 @@ final class exchangehelper
     {
         $url = str_starts_with($path, 'https://') ? $path : $this->buildGraphUrl($path, $query);
         $headers = [
-            'Authorization: Bearer ' . $this->getAccessToken(),
+            'Authorization: Bearer ' . $this->getAccessToken('https://graph.microsoft.com/.default'),
             'Accept: application/json'
         ];
         if ($body !== null) {
             $headers[] = 'Content-Type: application/json';
         }
 
+        return $this->request(
+            service: 'graph',
+            method: $method,
+            url: $url,
+            headers: $headers,
+            body: $body === null ? null : json_encode($body, JSON_THROW_ON_ERROR)
+        );
+    }
+
+    private function request(string $service, string $method, string $url, array $headers, ?string $body): array
+    {
         $curl = curl_init($url);
         if ($curl === false) {
             throw new RuntimeException('exchangehelper: failed to initialize curl.');
@@ -921,27 +981,27 @@ final class exchangehelper
             CURLOPT_TIMEOUT => 60
         ]);
         if ($body !== null) {
-            curl_setopt($curl, CURLOPT_POSTFIELDS, json_encode($body, JSON_THROW_ON_ERROR));
+            curl_setopt($curl, CURLOPT_POSTFIELDS, $body);
         }
         $response = curl_exec($curl);
         $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
         $error = curl_error($curl);
 
         if ($response === false) {
-            throw new RuntimeException('exchangehelper: graph request failed: ' . $error);
+            throw new RuntimeException('exchangehelper: ' . $service . ' request failed: ' . $error);
         }
-        if ($status >= 400) {
-            throw new RuntimeException('exchangehelper: graph request failed with HTTP ' . $status . ': ' . $response);
+        if ($status < 200 || $status >= 300) {
+            $details = $service === 'graph' ? ': ' . $response : '';
+            throw new RuntimeException(
+                'exchangehelper: ' . $service . ' request failed with HTTP ' . $status . $details
+            );
         }
         if ($response === '' || $status === 204) {
             return [];
         }
 
-        $decoded = json_decode($response, true, flags: JSON_THROW_ON_ERROR);
-        if (!is_array($decoded)) {
-            return [];
-        }
-        return $decoded;
+        $decoded = json_decode($response, associative: true, flags: JSON_THROW_ON_ERROR);
+        return is_array($decoded) ? $decoded : [];
     }
 
     private function buildGraphUrl(string $path, array $query = []): string
@@ -964,10 +1024,11 @@ final class exchangehelper
         return '/users/' . rawurlencode($user_id) . $suffix;
     }
 
-    private function getAccessToken(): string
+    private function getAccessToken(string $scope): string
     {
-        if ($this->accessToken !== null) {
-            return $this->accessToken;
+        $now = time();
+        if (($this->accessTokens[$scope]['expires_at'] ?? 0) > $now) {
+            return $this->accessTokens[$scope]['access_token'];
         }
 
         $tenant_id = (string) ($this->config['tenant_id'] ?? '');
@@ -981,36 +1042,98 @@ final class exchangehelper
             'client_id' => $client_id,
             'client_secret' => $client_secret,
             'grant_type' => 'client_credentials',
-            'scope' => 'https://graph.microsoft.com/.default'
+            'scope' => $scope
         ];
 
-        $curl = curl_init('https://login.microsoftonline.com/' . rawurlencode($tenant_id) . '/oauth2/v2.0/token');
-        if ($curl === false) {
-            throw new RuntimeException('exchangehelper: failed to initialize curl.');
-        }
-        curl_setopt_array($curl, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => http_build_query($payload, '', '&', PHP_QUERY_RFC3986),
-            CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded'],
-            CURLOPT_TIMEOUT => 60
-        ]);
-        $response = curl_exec($curl);
-        $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-        $error = curl_error($curl);
-
-        if ($response === false) {
-            throw new RuntimeException('exchangehelper: token request failed: ' . $error);
-        }
-        if ($status >= 400) {
-            throw new RuntimeException('exchangehelper: token request failed with HTTP ' . $status . ': ' . $response);
-        }
-        $decoded = json_decode($response, true, flags: JSON_THROW_ON_ERROR);
-        if (!is_array($decoded) || !isset($decoded['access_token']) || !is_string($decoded['access_token'])) {
+        $decoded = $this->request(
+            service: 'token',
+            method: 'POST',
+            url: 'https://login.microsoftonline.com/' . rawurlencode($tenant_id) . '/oauth2/v2.0/token',
+            headers: ['Content-Type: application/x-www-form-urlencoded'],
+            body: http_build_query($payload, arg_separator: '&', encoding_type: PHP_QUERY_RFC3986)
+        );
+        if (!is_string($decoded['access_token'] ?? null) || $decoded['access_token'] === '') {
             throw new RuntimeException('exchangehelper: token response did not contain access_token.');
         }
-        $this->accessToken = $decoded['access_token'];
-        return $this->accessToken;
+        $this->accessTokens[$scope] = [
+            'access_token' => $decoded['access_token'],
+            'expires_at' => $now + (int) ($decoded['expires_in'] ?? 0)
+        ];
+        return $decoded['access_token'];
+    }
+
+    private function isEmailAddress(string $address): bool
+    {
+        return filter_var($address, FILTER_VALIDATE_EMAIL) !== false && strpbrk($address, characters: '*?,;') === false;
+    }
+
+    private function updateTrustedSender(string $sender, bool $add): void
+    {
+        if (
+            !$this->isEmailAddress($sender) &&
+            (!filter_var($sender, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) ||
+                !preg_match('/\.[a-z][a-z0-9-]*$/iD', $sender))
+        ) {
+            throw new RuntimeException('exchangehelper: expected one email address or domain.');
+        }
+        if ($this->hasTrustedSender($sender) === $add) {
+            return;
+        }
+
+        // A plain list would replace all existing senders.
+        $action = $add ? 'Add' : 'Remove';
+        $this->exchangeRequest('Set-MailboxJunkEmailConfiguration', [
+            'TrustedSendersAndDomains' => ['@odata.type' => '#Exchange.GenericHashTable', $action => $sender],
+            'Confirm' => false
+        ]);
+        if ($this->hasTrustedSender($sender) !== $add) {
+            throw new RuntimeException(
+                'exchangehelper: safe sender update not confirmed. Check the list before retrying.'
+            );
+        }
+    }
+
+    private function hasTrustedSender(string $sender): bool
+    {
+        foreach ($this->getTrustedSenders() as $entry) {
+            if (strcasecmp($entry, $sender) === 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function exchangeRequest(string $command, array $parameters = []): array
+    {
+        $mailbox = $this->config['user_id'] ?? '';
+        $isEmail = $this->isEmailAddress($mailbox);
+        if (!$isEmail && !preg_match('/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iD', $mailbox)) {
+            throw new RuntimeException(
+                'exchangehelper: set EXCHANGEHELPER_GRAPH_USER_ID to a mailbox address or GUID.'
+            );
+        }
+        $headers = [
+            'Authorization: Bearer ' . $this->getAccessToken(self::EXCHANGE_BASE_URL . '/.default'),
+            'Accept: application/json',
+            'Content-Type: application/json; charset=utf-8',
+            'X-ResponseFormat: JSON'
+        ];
+        if ($isEmail) {
+            $headers[] = 'X-AnchorMailbox: UPN:' . $mailbox;
+        }
+        $input = ['CmdletName' => $command, 'Parameters' => ['Identity' => $mailbox] + $parameters];
+        $tenant = rawurlencode($this->config['tenant_id']);
+        $response = $this->request(
+            service: 'exchange',
+            method: 'POST',
+            url: self::EXCHANGE_BASE_URL . '/adminapi/beta/' . $tenant . '/InvokeCommand',
+            headers: $headers,
+            body: json_encode(['CmdletInput' => $input], JSON_THROW_ON_ERROR)
+        );
+        if (isset($response['error'])) {
+            throw new RuntimeException('exchangehelper: ' . $command . ' failed.');
+        }
+        return $response;
     }
 
     private static function contactProperties(array $contact): array
