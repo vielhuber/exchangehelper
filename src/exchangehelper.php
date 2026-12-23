@@ -4,11 +4,237 @@ declare(strict_types=1);
 namespace vielhuber\exchangehelper;
 
 use RuntimeException;
+use stdClass;
 use vielhuber\simplemcp\Attributes\McpTool;
+use vielhuber\simplemcp\Attributes\Schema;
 
 final class exchangehelper
 {
     private const DEFAULT_GRAPH_BASE_URL = 'https://graph.microsoft.com/v1.0';
+
+    private const CONTACT_FIELDS = [
+        'display_name' => 'displayName',
+        'first_name' => 'givenName',
+        'middle_name' => 'middleName',
+        'last_name' => 'surname',
+        'title' => 'title',
+        'suffix' => 'generation',
+        'nickname' => 'nickName',
+        'yomi_given_name' => 'yomiGivenName',
+        'yomi_surname' => 'yomiSurname',
+        'yomi_company_name' => 'yomiCompanyName',
+        'company_name' => 'companyName',
+        'job_title' => 'jobTitle',
+        'department' => 'department',
+        'office_location' => 'officeLocation',
+        'manager' => 'manager',
+        'assistant_name' => 'assistantName',
+        'url' => 'businessHomePage',
+        'spouse_name' => 'spouseName',
+        'notes' => 'personalNotes'
+    ];
+    private const EMAIL_FIELDS = ['primaryEmailAddress', 'secondaryEmailAddress', 'tertiaryEmailAddress'];
+    private const ADDRESSES = ['private' => 'homeAddress', 'business' => 'businessAddress', 'other' => 'otherAddress'];
+    private const ADDRESS_FIELDS = [
+        'street' => 'street',
+        'postal_code' => 'postalCode',
+        'city' => 'city',
+        'state' => 'state',
+        'country' => 'countryOrRegion'
+    ];
+    private const CONTACT_PROPERTIES = [
+        'personal_url' => 'String 0x3A50',
+        'hobby' => 'String 0x3A43',
+        'location' => 'String 0x3A0D'
+    ];
+    private const ANNIVERSARY = 'SystemTime 0x3A41';
+    private const ANNIVERSARY_LOCAL = 'SystemTime {00062004-0000-0000-C000-000000000046} Id 0x80DF';
+    private const PHONE_PAIRS = [
+        'home' => ['home_phone' => 'String 0x3A09', 'home_phone_2' => 'String 0x3A2F'],
+        'business' => ['business_phone' => 'String 0x3A08', 'business_phone_2' => 'String 0x3A1B']
+    ];
+    private const PHONE_PROPERTIES = [
+        'car' => ['car_phone', 'String 0x3A1E'],
+        'other' => ['other_phone', 'String 0x3A1F'],
+        'primary' => ['primary_phone', 'String 0x3A1A'],
+        'pager' => ['pager', 'String 0x3A21'],
+        'business_fax' => ['business_fax', 'String 0x3A24'],
+        'home_fax' => ['home_fax', 'String 0x3A25'],
+        'other_fax' => ['other_fax', 'String 0x3A23'],
+        'company_main' => ['company_main_phone', 'String 0x3A57'],
+        'callback' => ['callback', 'String 0x3A02'],
+        'radio' => ['radio_phone', 'String 0x3A1D'],
+        'telex' => ['telex', 'String 0x3A2C'],
+        'tty_tdd' => ['tty_tdd_phone', 'String 0x3A4B'],
+        'assistant' => ['assistant_phone', 'String 0x3A2E'],
+        'isdn' => ['isdn', 'String 0x3A2D']
+    ];
+
+    private const CLEAR_VALUES = ['', null, false];
+    private const TEXT = ['type' => ['string', 'null', 'boolean'], 'not' => ['enum' => [true]]];
+    private const PHONE = ['anyOf' => [self::TEXT, ['type' => 'array', 'maxItems' => 1, 'items' => self::TEXT]]];
+    private const PAIR = [
+        'anyOf' => [
+            self::TEXT,
+            ['type' => 'array', 'maxItems' => 2, 'items' => self::TEXT],
+            [
+                'type' => 'object',
+                'minProperties' => 1,
+                'patternProperties' => ['^[01]$' => self::TEXT],
+                'additionalProperties' => false
+            ]
+        ]
+    ];
+    private const ADDRESS = [
+        'anyOf' => [
+            ['enum' => self::CLEAR_VALUES],
+            [
+                'type' => 'object',
+                'properties' => [
+                    'street' => self::TEXT,
+                    'postal_code' => self::TEXT,
+                    'city' => self::TEXT,
+                    'state' => self::TEXT,
+                    'country' => self::TEXT
+                ],
+                'additionalProperties' => false
+            ]
+        ]
+    ];
+    private const CONTACT_INPUT = [
+        'display_name' => self::TEXT,
+        'email' => self::TEXT,
+        'mobile_phone' => self::TEXT,
+        'company_name' => self::TEXT,
+        'job_title' => self::TEXT,
+        'first_name' => self::TEXT,
+        'middle_name' => self::TEXT,
+        'last_name' => self::TEXT,
+        'title' => self::TEXT,
+        'suffix' => self::TEXT,
+        'nickname' => self::TEXT,
+        'yomi_given_name' => self::TEXT,
+        'yomi_surname' => self::TEXT,
+        'yomi_company_name' => self::TEXT,
+        'department' => self::TEXT,
+        'office_location' => self::TEXT,
+        'manager' => self::TEXT,
+        'assistant_name' => self::TEXT,
+        'im_address' => self::TEXT,
+        'url' => self::TEXT,
+        'personal_url' => self::TEXT,
+        'spouse_name' => self::TEXT,
+        'hobby' => self::TEXT,
+        'location' => self::TEXT,
+        'birthday' => self::TEXT,
+        'anniversary' => self::TEXT,
+        'notes' => self::TEXT,
+        'home_phone' => self::TEXT,
+        'home_phone_2' => self::TEXT,
+        'business_phone' => self::TEXT,
+        'business_phone_2' => self::TEXT,
+        'car_phone' => self::TEXT,
+        'other_phone' => self::TEXT,
+        'primary_phone' => self::TEXT,
+        'pager' => self::TEXT,
+        'business_fax' => self::TEXT,
+        'home_fax' => self::TEXT,
+        'other_fax' => self::TEXT,
+        'company_main_phone' => self::TEXT,
+        'callback' => self::TEXT,
+        'radio_phone' => self::TEXT,
+        'telex' => self::TEXT,
+        'tty_tdd_phone' => self::TEXT,
+        'assistant_phone' => self::TEXT,
+        'isdn' => self::TEXT,
+        'emails' => [
+            'description' => 'Positions 0–2. Use null to clear a position or [] to clear all.',
+            'anyOf' => [
+                self::TEXT,
+                ['type' => 'array', 'maxItems' => 3, 'items' => self::TEXT],
+                [
+                    'type' => 'object',
+                    'minProperties' => 1,
+                    'patternProperties' => ['^[012]$' => self::TEXT],
+                    'additionalProperties' => false
+                ]
+            ]
+        ],
+        'phones' => [
+            'description' => 'Replaces ALL numbers and faxes. For single changes use e.g. mobile_phone or home_fax.',
+            'anyOf' => [
+                ['enum' => self::CLEAR_VALUES],
+                ['type' => 'array', 'maxItems' => 0],
+                [
+                    'type' => 'object',
+                    'minProperties' => 1,
+                    'not' => ['required' => ['private', 'home']],
+                    'properties' => [
+                        'home' => self::PAIR,
+                        'private' => self::PAIR,
+                        'business' => self::PAIR,
+                        'mobile' => self::PHONE,
+                        'car' => self::PHONE,
+                        'other' => self::PHONE,
+                        'primary' => self::PHONE,
+                        'pager' => self::PHONE,
+                        'business_fax' => self::PHONE,
+                        'home_fax' => self::PHONE,
+                        'other_fax' => self::PHONE,
+                        'company_main' => self::PHONE,
+                        'callback' => self::PHONE,
+                        'radio' => self::PHONE,
+                        'telex' => self::PHONE,
+                        'tty_tdd' => self::PHONE,
+                        'assistant' => self::PHONE,
+                        'isdn' => self::PHONE
+                    ],
+                    'additionalProperties' => false
+                ]
+            ]
+        ],
+        'addresses' => [
+            'anyOf' => [
+                ['enum' => self::CLEAR_VALUES],
+                [
+                    'type' => 'object',
+                    'properties' => ['private' => self::ADDRESS, 'business' => self::ADDRESS, 'other' => self::ADDRESS],
+                    'additionalProperties' => false
+                ]
+            ]
+        ],
+        'categories' => ['anyOf' => [self::TEXT, ['type' => 'array', 'items' => self::TEXT]]]
+    ];
+    private const CONTACT_SCHEMA = [
+        'type' => 'object',
+        'minProperties' => 1,
+        'properties' => self::CONTACT_INPUT,
+        'additionalProperties' => false,
+        'not' => [
+            'anyOf' => [
+                ['required' => ['email', 'emails']],
+                ['required' => ['phones', 'mobile_phone']],
+                ['required' => ['phones', 'home_phone']],
+                ['required' => ['phones', 'home_phone_2']],
+                ['required' => ['phones', 'business_phone']],
+                ['required' => ['phones', 'business_phone_2']],
+                ['required' => ['phones', 'car_phone']],
+                ['required' => ['phones', 'other_phone']],
+                ['required' => ['phones', 'primary_phone']],
+                ['required' => ['phones', 'pager']],
+                ['required' => ['phones', 'business_fax']],
+                ['required' => ['phones', 'home_fax']],
+                ['required' => ['phones', 'other_fax']],
+                ['required' => ['phones', 'company_main_phone']],
+                ['required' => ['phones', 'callback']],
+                ['required' => ['phones', 'radio_phone']],
+                ['required' => ['phones', 'telex']],
+                ['required' => ['phones', 'tty_tdd_phone']],
+                ['required' => ['phones', 'assistant_phone']],
+                ['required' => ['phones', 'isdn']]
+            ]
+        ]
+    ];
 
     private array $config;
     private ?string $accessToken = null;
@@ -27,30 +253,83 @@ final class exchangehelper
     public function getContacts(?string $query = null, int $limit = 50): array
     {
         $limit = $this->normalizeLimit($limit);
-        $contacts = $this->graphCollection(
-            $this->userPath('/contacts'),
-            [
-                '$top' => min(999, $limit),
-                '$select' => 'id,displayName,givenName,surname,companyName,jobTitle,emailAddresses,businessPhones,homePhones,mobilePhone,businessHomePage,categories'
-            ]
-        );
-        $contacts = array_map(fn(array $contact): array => self::normalizeGraphContact($contact), $contacts);
-        return array_slice($this->filterContacts($contacts, $query), 0, $limit);
+        $contacts = $this->graphCollection($this->userPath('/contacts'), self::contactQuery($limit));
+        $contacts = array_map(self::normalizeGraphContact(...), $contacts);
+        return array_slice($this->filterContacts($contacts, $query), offset: 0, length: $limit);
     }
 
     public function getContact(string $id): array
     {
-        return self::normalizeGraphContact($this->graphRequest('GET', $this->userPath('/contacts/' . rawurlencode($id))));
+        $path = $this->userPath('/contacts/' . rawurlencode($id));
+        return self::normalizeGraphContact($this->graphRequest('GET', $path, query: self::contactQuery()));
     }
 
     public function addContact(array $data): array
     {
-        return self::normalizeGraphContact($this->graphRequest('POST', $this->userPath('/contacts'), $this->buildGraphContact($data)));
+        $contact = $this->buildGraphContact($data);
+        $created = $this->graphRequest('POST', $this->userPath('/contacts'), $contact);
+        return $this->getContact($created['id']);
     }
 
     public function updateContact(string $id, array $data): array
     {
-        return self::normalizeGraphContact($this->graphRequest('PATCH', $this->userPath('/contacts/' . rawurlencode($id)), $this->buildGraphContact($data)));
+        $contact = $this->buildGraphContact($data, update: true);
+        $path = $this->userPath('/contacts/' . rawurlencode($id));
+        $current = $this->getContact($id);
+        $raw = $current['raw'];
+        // Graph replaces structured values, including the display name attached to each email address.
+        foreach (self::ADDRESSES as $field) {
+            if (isset($contact[$field])) {
+                $contact[$field] += ($raw[$field] ?? []) + array_fill_keys(self::ADDRESS_FIELDS, value: null);
+            }
+        }
+        foreach (self::EMAIL_FIELDS as $index => $field) {
+            if (!isset($contact[$field])) {
+                continue;
+            }
+            $address = $current['emails'][$index] ?? '';
+            if ($contact[$field]['address'] === $address) {
+                unset($contact[$field]);
+                continue;
+            }
+            $name = $raw[$field]['name'] ?? '';
+            if ($name !== '' && $name !== $address) {
+                $contact[$field]['name'] = $name;
+            }
+        }
+        if (isset($contact['imAddresses'][0])) {
+            $contact['imAddresses'] += $raw['imAddresses'] ?? [];
+        }
+        if (array_key_exists('anniversary', $data)) {
+            $stored = self::contactProperties($raw);
+            $properties = $contact['singleValueExtendedProperties'];
+            unset($contact['singleValueExtendedProperties']);
+            foreach ($properties as $property) {
+                if ($property['value'] !== null || isset($stored[strtolower($property['id'])])) {
+                    $contact['singleValueExtendedProperties'][] = $property;
+                }
+            }
+        }
+        if ($contact === []) {
+            return $current;
+        }
+        // Graph can recalculate an omitted display name.
+        if (!array_key_exists('displayName', $contact) && isset($raw['displayName'])) {
+            $contact['displayName'] = $raw['displayName'];
+        }
+        $this->graphRequest('PATCH', $path, $contact);
+        $saved = $this->getContact($id);
+        if (array_key_exists('phones', $data) && $saved['phones'] !== self::normalizeGraphContact($contact)['phones']) {
+            throw new RuntimeException('exchangehelper: Graph returned different phone numbers after the update.');
+        }
+        $properties = self::contactProperties($saved['raw']);
+        foreach ($contact['singleValueExtendedProperties'] ?? [] as $property) {
+            $stored = $properties[strtolower($property['id'])] ?? '';
+            if ((string) $property['value'] === '' && $stored !== '') {
+                throw new RuntimeException('exchangehelper: Graph did not clear ' . $property['id'] . '.');
+            }
+        }
+        return $saved;
     }
 
     public function removeContact(string $id): void
@@ -152,43 +431,134 @@ final class exchangehelper
         return $this->getContact(id: $id);
     }
 
-    #[McpTool(name: 'contacts_create')]
+    #[McpTool(name: 'contacts_create', description: 'Create a contact. Use YYYY-MM-DD for birthday and anniversary.')]
+    #[Schema(definition: self::CONTACT_SCHEMA)]
     public function contactsCreate(
-        string $display_name,
-        ?string $email = null,
-        ?string $mobile_phone = null,
-        ?string $company_name = null,
-        ?string $job_title = null
+        string|bool|stdClass|null $display_name = new stdClass(),
+        string|bool|stdClass|null $email = new stdClass(),
+        string|bool|stdClass|null $mobile_phone = new stdClass(),
+        string|bool|stdClass|null $company_name = new stdClass(),
+        string|bool|stdClass|null $job_title = new stdClass(),
+        string|bool|stdClass|null $first_name = new stdClass(),
+        string|bool|stdClass|null $middle_name = new stdClass(),
+        string|bool|stdClass|null $last_name = new stdClass(),
+        string|bool|stdClass|null $title = new stdClass(),
+        string|bool|stdClass|null $suffix = new stdClass(),
+        string|bool|stdClass|null $nickname = new stdClass(),
+        string|bool|stdClass|null $yomi_given_name = new stdClass(),
+        string|bool|stdClass|null $yomi_surname = new stdClass(),
+        string|bool|stdClass|null $yomi_company_name = new stdClass(),
+        string|bool|stdClass|null $department = new stdClass(),
+        string|bool|stdClass|null $office_location = new stdClass(),
+        string|bool|stdClass|null $manager = new stdClass(),
+        string|bool|stdClass|null $assistant_name = new stdClass(),
+        string|bool|stdClass|null $im_address = new stdClass(),
+        string|bool|stdClass|null $url = new stdClass(),
+        string|bool|stdClass|null $personal_url = new stdClass(),
+        string|bool|stdClass|null $spouse_name = new stdClass(),
+        string|bool|stdClass|null $hobby = new stdClass(),
+        string|bool|stdClass|null $location = new stdClass(),
+        string|bool|stdClass|null $birthday = new stdClass(),
+        string|bool|stdClass|null $anniversary = new stdClass(),
+        string|bool|stdClass|null $notes = new stdClass(),
+        array|string|bool|stdClass|null $emails = new stdClass(),
+        array|string|bool|stdClass|null $phones = new stdClass(),
+        array|string|bool|stdClass|null $addresses = new stdClass(),
+        array|string|bool|stdClass|null $categories = new stdClass(),
+        string|bool|stdClass|null $home_phone = new stdClass(),
+        string|bool|stdClass|null $home_phone_2 = new stdClass(),
+        string|bool|stdClass|null $business_phone = new stdClass(),
+        string|bool|stdClass|null $business_phone_2 = new stdClass(),
+        string|bool|stdClass|null $car_phone = new stdClass(),
+        string|bool|stdClass|null $other_phone = new stdClass(),
+        string|bool|stdClass|null $primary_phone = new stdClass(),
+        string|bool|stdClass|null $pager = new stdClass(),
+        string|bool|stdClass|null $business_fax = new stdClass(),
+        string|bool|stdClass|null $home_fax = new stdClass(),
+        string|bool|stdClass|null $other_fax = new stdClass(),
+        string|bool|stdClass|null $company_main_phone = new stdClass(),
+        string|bool|stdClass|null $callback = new stdClass(),
+        string|bool|stdClass|null $radio_phone = new stdClass(),
+        string|bool|stdClass|null $telex = new stdClass(),
+        string|bool|stdClass|null $tty_tdd_phone = new stdClass(),
+        string|bool|stdClass|null $assistant_phone = new stdClass(),
+        string|bool|stdClass|null $isdn = new stdClass()
     ): array {
-        return $this->addContact([
-            'display_name' => $display_name,
-            'emails' => self::stringList([$email]),
-            'phones' => [
-                'mobile' => self::stringList([$mobile_phone])
-            ],
-            'company_name' => $company_name,
-            'job_title' => $job_title
-        ]);
+        return $this->addContact(self::contactArguments(get_defined_vars()));
     }
 
-    #[McpTool(name: 'contacts_update')]
+    #[McpTool(
+        name: 'contacts_update',
+        description: 'Omit unchanged fields. Clear with null, false or "". Dates: YYYY-MM-DD.'
+    )]
+    #[Schema(
+        definition: [
+            ...self::CONTACT_SCHEMA,
+            'minProperties' => 2,
+            'properties' => ['id' => ['type' => 'string', 'minLength' => 1], ...self::CONTACT_INPUT],
+            'required' => ['id']
+        ]
+    )]
     public function contactsUpdate(
         string $id,
-        ?string $display_name = null,
-        ?string $email = null,
-        ?string $mobile_phone = null,
-        ?string $company_name = null,
-        ?string $job_title = null
+        string|bool|stdClass|null $display_name = new stdClass(),
+        string|bool|stdClass|null $email = new stdClass(),
+        string|bool|stdClass|null $mobile_phone = new stdClass(),
+        string|bool|stdClass|null $company_name = new stdClass(),
+        string|bool|stdClass|null $job_title = new stdClass(),
+        string|bool|stdClass|null $first_name = new stdClass(),
+        string|bool|stdClass|null $middle_name = new stdClass(),
+        string|bool|stdClass|null $last_name = new stdClass(),
+        string|bool|stdClass|null $title = new stdClass(),
+        string|bool|stdClass|null $suffix = new stdClass(),
+        string|bool|stdClass|null $nickname = new stdClass(),
+        string|bool|stdClass|null $yomi_given_name = new stdClass(),
+        string|bool|stdClass|null $yomi_surname = new stdClass(),
+        string|bool|stdClass|null $yomi_company_name = new stdClass(),
+        string|bool|stdClass|null $department = new stdClass(),
+        string|bool|stdClass|null $office_location = new stdClass(),
+        string|bool|stdClass|null $manager = new stdClass(),
+        string|bool|stdClass|null $assistant_name = new stdClass(),
+        string|bool|stdClass|null $im_address = new stdClass(),
+        string|bool|stdClass|null $url = new stdClass(),
+        string|bool|stdClass|null $personal_url = new stdClass(),
+        string|bool|stdClass|null $spouse_name = new stdClass(),
+        string|bool|stdClass|null $hobby = new stdClass(),
+        string|bool|stdClass|null $location = new stdClass(),
+        string|bool|stdClass|null $birthday = new stdClass(),
+        string|bool|stdClass|null $anniversary = new stdClass(),
+        string|bool|stdClass|null $notes = new stdClass(),
+        array|string|bool|stdClass|null $emails = new stdClass(),
+        array|string|bool|stdClass|null $phones = new stdClass(),
+        array|string|bool|stdClass|null $addresses = new stdClass(),
+        array|string|bool|stdClass|null $categories = new stdClass(),
+        string|bool|stdClass|null $home_phone = new stdClass(),
+        string|bool|stdClass|null $home_phone_2 = new stdClass(),
+        string|bool|stdClass|null $business_phone = new stdClass(),
+        string|bool|stdClass|null $business_phone_2 = new stdClass(),
+        string|bool|stdClass|null $car_phone = new stdClass(),
+        string|bool|stdClass|null $other_phone = new stdClass(),
+        string|bool|stdClass|null $primary_phone = new stdClass(),
+        string|bool|stdClass|null $pager = new stdClass(),
+        string|bool|stdClass|null $business_fax = new stdClass(),
+        string|bool|stdClass|null $home_fax = new stdClass(),
+        string|bool|stdClass|null $other_fax = new stdClass(),
+        string|bool|stdClass|null $company_main_phone = new stdClass(),
+        string|bool|stdClass|null $callback = new stdClass(),
+        string|bool|stdClass|null $radio_phone = new stdClass(),
+        string|bool|stdClass|null $telex = new stdClass(),
+        string|bool|stdClass|null $tty_tdd_phone = new stdClass(),
+        string|bool|stdClass|null $assistant_phone = new stdClass(),
+        string|bool|stdClass|null $isdn = new stdClass()
     ): array {
-        return $this->updateContact(id: $id, data: array_filter([
-            'display_name' => $display_name,
-            'emails' => $email === null ? null : self::stringList([$email]),
-            'phones' => $mobile_phone === null ? null : [
-                'mobile' => self::stringList([$mobile_phone])
-            ],
-            'company_name' => $company_name,
-            'job_title' => $job_title
-        ], fn(mixed $value): bool => $value !== null));
+        return $this->updateContact($id, self::contactArguments(get_defined_vars()));
+    }
+
+    private static function contactArguments(array $arguments): array
+    {
+        unset($arguments['id']);
+        // Simplemcp fills in every default and decodes JSON objects as arrays, never as stdClass.
+        return array_filter($arguments, static fn(mixed $value): bool => !($value instanceof stdClass));
     }
 
     #[McpTool(name: 'contacts_delete')]
@@ -301,23 +671,54 @@ final class exchangehelper
 
     public static function normalizeGraphContact(array $contact): array
     {
-        return [
-            'id' => (string) ($contact['id'] ?? ''),
-            'display_name' => (string) ($contact['displayName'] ?? ''),
-            'first_name' => (string) ($contact['givenName'] ?? ''),
-            'last_name' => (string) ($contact['surname'] ?? ''),
-            'company_name' => (string) ($contact['companyName'] ?? ''),
-            'job_title' => (string) ($contact['jobTitle'] ?? ''),
-            'emails' => self::normalizeEmailAddresses($contact['emailAddresses'] ?? []),
-            'phones' => [
-                'business' => self::stringList($contact['businessPhones'] ?? []),
-                'home' => self::stringList($contact['homePhones'] ?? []),
-                'mobile' => self::stringList([$contact['mobilePhone'] ?? null])
-            ],
-            'url' => (string) ($contact['businessHomePage'] ?? ''),
-            'categories' => self::stringList($contact['categories'] ?? []),
-            'raw' => $contact
-        ];
+        $result = ['id' => (string) ($contact['id'] ?? '')];
+        foreach (self::CONTACT_FIELDS as $key => $field) {
+            $result[$key] = (string) ($contact[$field] ?? '');
+        }
+        $properties = self::contactProperties($contact);
+        $property = static fn(string $id): string => (string) ($properties[strtolower($id)] ?? '');
+        foreach (self::CONTACT_PROPERTIES as $key => $id) {
+            $result[$key] = $property($id);
+        }
+        $result['birthday'] = substr((string) ($contact['birthday'] ?? ''), offset: 0, length: 10);
+        $anniversary = $property(self::ANNIVERSARY_LOCAL) ?: $property(self::ANNIVERSARY);
+        $result['anniversary'] = substr($anniversary, offset: 0, length: 10);
+        $result['im_address'] = (string) ($contact['imAddresses'][0] ?? '');
+
+        $result['emails'] = [];
+        $emails = array_map(static fn(string $field): mixed => $contact[$field] ?? null, self::EMAIL_FIELDS);
+        if ($emails === [null, null, null]) {
+            $emails = $contact['emailAddresses'] ?? [];
+        }
+        foreach ($emails as $index => $email) {
+            $address = is_array($email) ? $email['address'] ?? '' : (string) $email;
+            if ($address !== '') {
+                $result['emails'][$index] = $address;
+            }
+        }
+        $hasNumber = static fn(?string $value): bool => $value !== null && $value !== '';
+        foreach (self::PHONE_PAIRS as $key => $ids) {
+            // The collection can omit empty slots or return the two numbers in a different order.
+            $numbers = array_filter($contact[$key . 'Phones'] ?? [], $hasNumber);
+            $slots = array_filter(array_map($property, array_values($ids)), $hasNumber);
+            $result['phones'][$key] = count($slots) >= count($numbers) ? $slots : $numbers;
+        }
+        $result['phones']['mobile'] = self::stringList($contact['mobilePhone'] ?? null);
+        foreach (self::PHONE_PROPERTIES as $key => [, $id]) {
+            $result['phones'][$key] = self::stringList($property($id));
+        }
+        $result['addresses'] = [];
+        foreach (self::ADDRESSES as $type => $field) {
+            foreach (self::ADDRESS_FIELDS as $key => $part) {
+                $value = (string) ($contact[$field][$part] ?? '');
+                if ($value !== '') {
+                    $result['addresses'][$type][$key] = $value;
+                }
+            }
+        }
+        $result['categories'] = self::stringList($contact['categories'] ?? []);
+        $result['raw'] = $contact;
+        return $result;
     }
 
     public static function contactMatchesQuery(array $contact, ?string $query): bool
@@ -326,18 +727,11 @@ final class exchangehelper
         if ($query === '') {
             return true;
         }
-        $haystack = [
-            $contact['display_name'] ?? '',
-            $contact['first_name'] ?? '',
-            $contact['last_name'] ?? '',
-            $contact['company_name'] ?? '',
-            $contact['job_title'] ?? '',
-            $contact['url'] ?? '',
-            implode(' ', $contact['emails'] ?? []),
-            implode(' ', $contact['phones']['business'] ?? []),
-            implode(' ', $contact['phones']['home'] ?? []),
-            implode(' ', $contact['phones']['mobile'] ?? [])
-        ];
+        unset($contact['id'], $contact['raw']);
+        $haystack = [];
+        array_walk_recursive($contact, static function (?string $value) use (&$haystack): void {
+            $haystack[] = $value;
+        });
         return str_contains(mb_strtolower(implode(' ', $haystack)), $query);
     }
 
@@ -479,7 +873,9 @@ final class exchangehelper
 
     private function filterContacts(array $contacts, ?string $query): array
     {
-        return array_values(array_filter($contacts, fn(array $contact): bool => self::contactMatchesQuery($contact, $query)));
+        return array_values(
+            array_filter($contacts, static fn(array $contact): bool => self::contactMatchesQuery($contact, $query))
+        );
     }
 
     private function normalizeLimit(int $limit): int
@@ -617,43 +1013,205 @@ final class exchangehelper
         return $this->accessToken;
     }
 
-    private function buildGraphContact(array $data): array
+    private static function contactProperties(array $contact): array
     {
+        return array_change_key_case(array_column($contact['singleValueExtendedProperties'] ?? [], 'value', 'id'));
+    }
+
+    private static function phoneProperties(): array
+    {
+        return array_merge(...array_values(self::PHONE_PAIRS)) + array_column(self::PHONE_PROPERTIES, 1, 0);
+    }
+
+    private static function contactQuery(?int $limit = null): array
+    {
+        $ids = [
+            ...array_values(self::CONTACT_PROPERTIES),
+            self::ANNIVERSARY,
+            self::ANNIVERSARY_LOCAL,
+            ...array_values(self::phoneProperties())
+        ];
+        $query = ['$expand' => "singleValueExtendedProperties(\$filter=id eq '" . implode("' or id eq '", $ids) . "')"];
+        if ($limit === null) {
+            return $query;
+        }
+        $fields = [
+            'id',
+            'categories',
+            'birthday',
+            'imAddresses',
+            'emailAddresses',
+            'homePhones',
+            'businessPhones',
+            'mobilePhone',
+            ...array_values(self::CONTACT_FIELDS),
+            ...self::EMAIL_FIELDS,
+            ...array_values(self::ADDRESSES)
+        ];
+        return $query + ['$top' => $limit, '$select' => implode(',', $fields)];
+    }
+
+    private static function contactValue(mixed $value): ?string
+    {
+        if (in_array($value, self::CLEAR_VALUES, strict: true)) {
+            return null;
+        }
+        if (!is_string($value) && !is_int($value)) {
+            throw new RuntimeException('exchangehelper: expected a contact field value.');
+        }
+        return (string) $value;
+    }
+
+    private static function contactSlots(mixed $values, ?int $count = null): array
+    {
+        if (in_array($values, self::CLEAR_VALUES, strict: true)) {
+            return [];
+        }
+        $values = is_array($values) ? $values : [$values];
+        $count ??= count($values);
+        foreach ($values as $index => $value) {
+            if (!is_int($index) || $index < 0 || $index >= $count) {
+                throw new RuntimeException('exchangehelper: invalid contact field position.');
+            }
+            $values[$index] = self::contactValue($value);
+        }
+        ksort($values);
+        return $values;
+    }
+
+    private function buildGraphContact(array $data, bool $update = false): array
+    {
+        $phoneProperties = self::phoneProperties();
+        $unknown = array_diff_key($data, self::CONTACT_INPUT, ['id' => true, 'raw' => true]);
+        if ($unknown !== []) {
+            throw new RuntimeException('exchangehelper: unsupported contact field: ' . array_key_first($unknown));
+        }
         $contact = [];
-        foreach (
-            [
-                'display_name' => 'displayName',
-                'first_name' => 'givenName',
-                'last_name' => 'surname',
-                'company_name' => 'companyName',
-                'job_title' => 'jobTitle',
-                'url' => 'businessHomePage'
-            ]
-            as $source => $target
-        ) {
-            if (array_key_exists($source, $data)) {
-                $contact[$target] = $data[$source];
-            }
+        $properties = [];
+        foreach (array_intersect_key($data, self::CONTACT_FIELDS) as $key => $value) {
+            $contact[self::CONTACT_FIELDS[$key]] = self::contactValue($value);
         }
-        if (array_key_exists('emails', $data)) {
-            $contact['emailAddresses'] = array_map(
-                fn(string $email): array => ['address' => $email, 'name' => $email],
-                self::stringList($data['emails'])
-            );
+        foreach (array_intersect_key($data, self::CONTACT_PROPERTIES) as $key => $value) {
+            $properties[self::CONTACT_PROPERTIES[$key]] = self::contactValue($value) ?? '';
         }
-        if (isset($data['phones']) && is_array($data['phones'])) {
-            if (array_key_exists('business', $data['phones'])) {
-                $contact['businessPhones'] = self::stringList($data['phones']['business']);
+        foreach (['birthday', 'anniversary'] as $key) {
+            if (!array_key_exists($key, $data)) {
+                continue;
             }
-            if (array_key_exists('home', $data['phones'])) {
-                $contact['homePhones'] = self::stringList($data['phones']['home']);
+            $date = self::contactValue($data[$key]);
+            $parsed = $date === null ? null : \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+            if ($parsed === false || $parsed?->format('Y-m-d') !== $date) {
+                throw new RuntimeException('exchangehelper: expected a date in YYYY-MM-DD format.');
             }
-            if (array_key_exists('mobile', $data['phones'])) {
-                $contact['mobilePhone'] = self::stringList($data['phones']['mobile'])[0] ?? '';
+            $midnight = $date === null ? null : $date . 'T00:00:00Z';
+            if ($key === 'birthday') {
+                $contact['birthday'] = $midnight;
+                continue;
             }
+            // MS-OXOCNTC 2.2.1.5 stores both 11:59 UTC and the local calendar date at midnight.
+            $properties[self::ANNIVERSARY] = $date === null ? null : $date . 'T11:59:00Z';
+            $properties[self::ANNIVERSARY_LOCAL] = $midnight;
+        }
+        if (array_key_exists('im_address', $data)) {
+            $address = self::contactValue($data['im_address']);
+            $contact['imAddresses'] = $address === null ? [] : [$address];
         }
         if (array_key_exists('categories', $data)) {
-            $contact['categories'] = self::stringList($data['categories']);
+            $contact['categories'] = self::stringList(self::contactSlots($data['categories']));
+        }
+        if (array_key_exists('email', $data)) {
+            if (array_key_exists('emails', $data)) {
+                throw new RuntimeException('exchangehelper: use either email or emails.');
+            }
+            $data['emails'] = [$data['email']];
+        }
+        if (array_key_exists('emails', $data)) {
+            $emails = self::contactSlots($data['emails'], count(self::EMAIL_FIELDS));
+            if ($emails === []) {
+                $contact += array_fill_keys(self::EMAIL_FIELDS, value: null);
+            }
+            foreach ($emails as $index => $email) {
+                $contact[self::EMAIL_FIELDS[$index]] = $email === null ? null : ['address' => $email, 'name' => $email];
+            }
+        }
+        $individualPhones = array_intersect_key($data, $phoneProperties);
+        if (
+            array_key_exists('phones', $data) &&
+            ($individualPhones !== [] || array_key_exists('mobile_phone', $data))
+        ) {
+            throw new RuntimeException('exchangehelper: use either individual phone fields or phones.');
+        }
+        if (array_key_exists('mobile_phone', $data)) {
+            $contact['mobilePhone'] = self::contactValue($data['mobile_phone']);
+        }
+        foreach ($individualPhones as $field => $value) {
+            $properties[$phoneProperties[$field]] = self::contactValue($value) ?? '';
+        }
+        if (array_key_exists('phones', $data)) {
+            $phones = $data['phones'];
+            if (in_array($phones, self::CLEAR_VALUES, strict: true)) {
+                $phones = [];
+            }
+            if (
+                !is_array($phones) ||
+                array_diff_key($phones, self::PHONE_PAIRS, self::PHONE_PROPERTIES, ['private' => 1, 'mobile' => 1])
+            ) {
+                throw new RuntimeException('exchangehelper: invalid phone type.');
+            }
+            if (array_key_exists('private', $phones)) {
+                if (array_key_exists('home', $phones)) {
+                    throw new RuntimeException('exchangehelper: use either home or private.');
+                }
+                $phones['home'] = $phones['private'];
+            }
+            foreach (self::PHONE_PAIRS as $key => $ids) {
+                $numbers = self::contactSlots($phones[$key] ?? [], 2);
+                if (!isset($numbers[0]) && isset($numbers[1])) {
+                    [$first, $second] = array_values($ids);
+                    $properties[$first] = '';
+                    $properties[$second] = $numbers[1];
+                    continue;
+                }
+                $contact[$key . 'Phones'] = array_filter($numbers, static fn(?string $value): bool => $value !== null);
+            }
+            $contact['mobilePhone'] = self::contactSlots($phones['mobile'] ?? [], 1)[0] ?? null;
+            foreach (self::PHONE_PROPERTIES as $key => [, $id]) {
+                $properties[$id] = self::contactSlots($phones[$key] ?? [], 1)[0] ?? '';
+            }
+        }
+        if (array_key_exists('addresses', $data)) {
+            $addresses = $data['addresses'];
+            if (in_array($addresses, self::CLEAR_VALUES, strict: true)) {
+                $addresses = array_fill_keys(array_keys(self::ADDRESSES), value: null);
+            }
+            if (!is_array($addresses) || array_diff_key($addresses, self::ADDRESSES)) {
+                throw new RuntimeException('exchangehelper: invalid address type.');
+            }
+            foreach ($addresses as $type => $address) {
+                if (in_array($address, self::CLEAR_VALUES, strict: true)) {
+                    $address = array_fill_keys(array_keys(self::ADDRESS_FIELDS), value: null);
+                }
+                if (!is_array($address) || array_diff_key($address, self::ADDRESS_FIELDS)) {
+                    throw new RuntimeException('exchangehelper: invalid address field.');
+                }
+                foreach ($address as $key => $value) {
+                    $part = self::contactValue($value);
+                    if ($update || $part !== null) {
+                        $contact[self::ADDRESSES[$type]][self::ADDRESS_FIELDS[$key]] = $part;
+                    }
+                }
+            }
+        }
+        foreach ($properties as $id => $value) {
+            if ($update || ($value !== '' && $value !== null)) {
+                $contact['singleValueExtendedProperties'][] = ['id' => $id, 'value' => $value];
+            }
+        }
+        if (!$update) {
+            $contact = array_filter($contact, static fn(mixed $value): bool => $value !== null && $value !== []);
+        }
+        if ($contact === []) {
+            throw new RuntimeException('exchangehelper: no contact fields supplied.');
         }
         return $contact;
     }
@@ -717,23 +1275,6 @@ final class exchangehelper
             ];
         }
         return $task;
-    }
-
-    private static function normalizeEmailAddresses(mixed $emails): array
-    {
-        if (!is_array($emails)) {
-            return [];
-        }
-        $result = [];
-        foreach ($emails as $email) {
-            if (is_array($email) && isset($email['address'])) {
-                $result[] = (string) $email['address'];
-            }
-            if (is_string($email)) {
-                $result[] = $email;
-            }
-        }
-        return self::stringList($result);
     }
 
     private static function normalizeAttendees(mixed $attendees): array

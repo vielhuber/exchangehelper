@@ -70,24 +70,48 @@ $exchange = new exchangehelper();
 ### contacts
 
 ```php
-$contacts = $exchange->getContacts(query: 'David', limit: 10);
-$contact = $exchange->getContact(id: $contacts[0]['id']);
-
 $created = $exchange->addContact([
-    'display_name' => 'Ada Lovelace',
-    'emails' => ['ada@example.com'],
+    'display_name' => 'Alex Example', 'title' => 'Dr.', 'first_name' => 'Alex',
+    'middle_name' => 'Lee', 'last_name' => 'Example', 'suffix' => 'Jr.', 'nickname' => 'Lex',
+    'yomi_given_name' => 'アレックス', 'yomi_surname' => 'エグザンプル', 'yomi_company_name' => 'サンプル',
+    'emails' => ['alex@example.org', 'work@example.org', 'other@example.org'],
     'phones' => [
-        'mobile' => '+491701234567'
+        'home' => ['555-0100', '555-0101'], 'business' => ['555-0102', '555-0103'],
+        'mobile' => '555-0104', 'car' => '555-0105', 'other' => '555-0106', 'primary' => '555-0107',
+        'pager' => '555-0108', 'business_fax' => '555-0109', 'home_fax' => '555-0110',
+        'other_fax' => '555-0111', 'company_main' => '555-0112', 'callback' => '555-0113',
+        'radio' => '555-0114', 'telex' => '555-0115', 'tty_tdd' => '555-0116',
+        'assistant' => '555-0117', 'isdn' => '555-0118'
     ],
-    'company_name' => 'Analytical Engines Ltd.'
+    'im_address' => 'chat@example.org', 'job_title' => 'Designer', 'department' => 'Studio',
+    'company_name' => 'Sample Ltd.', 'office_location' => 'Room 4', 'manager' => 'Robin Sample',
+    'assistant_name' => 'Sam Sample',
+    'addresses' => [
+        'business' => ['street' => '1 Lane', 'city' => 'Boston', 'state' => 'MA', 'postal_code' => '02108', 'country' => 'US'],
+        'private' => ['street' => '2 Lane', 'city' => 'Salem', 'state' => 'MA', 'postal_code' => '01970', 'country' => 'US'],
+        'other' => ['street' => '3 Lane', 'city' => 'Lynn', 'state' => 'MA', 'postal_code' => '01901', 'country' => 'US']
+    ],
+    'personal_url' => 'https://example.org/alex', 'url' => 'https://example.org',
+    'spouse_name' => 'Kim Example', 'hobby' => 'Chess', 'location' => 'Boston',
+    'birthday' => '1990-04-15', 'anniversary' => '2020-06-10', 'notes' => 'Met at a workshop.',
+    'categories' => ['studio']
 ]);
 
+$contacts = $exchange->getContacts(query: 'Example', limit: 10);
+$contact = $exchange->getContact(id: $created['id']);
 $updated = $exchange->updateContact(id: $created['id'], data: [
-    'job_title' => 'Mathematician'
+    'addresses' => ['business' => ['city' => 'Cambridge']], 'mobile_phone' => null
 ]);
 
 $exchange->removeContact(id: $created['id']);
 ```
+
+omit fields you don't want to change. use `''`, `null` or `false` to clear a field, address or group. `'0'` is a valid value. `[]` clears the specified list (`phones`, `emails` or `categories`).
+
+- use `phones` to replace **all** numbers, including faxes. `private` is an alias for `home`.
+- to change individual numbers, omit `phones` and use the CSV column names in snake case, e.g. `home_phone_2`, `mobile_phone`, `car_phone`, `tty_tdd_phone` or `business_fax`.
+- positions start at zero. use `'emails' => [2 => 'third@example.org']` for the third email address or `email` for the first, not both. omitted email positions and street address fields stay unchanged.
+- the Outlook CSV column `Schools` has no documented writable Graph contact or MAPI property. it isn't stored in notes.
 
 ### calendar
 
@@ -143,6 +167,8 @@ available tools:
 
 - `contacts_search(query?, limit?)`
 - `contacts_get(id)`
+- `contacts_create(...)` and `contacts_update(id, ...)` accept the contact fields above.
+- `contacts_delete(id)`
 - `calendar_list_events(start?, end?, limit?)`
 - `todo_list_lists()`
 - `todo_list_tasks(list_id?)`
